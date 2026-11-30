@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import AliasChoices, Field, computed_field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -52,8 +54,24 @@ class Settings(BaseSettings):
         return f"{self.keycloak_issuer}/protocol/openid-connect/token"
 
     # Ollama Local LLM
-    OLLAMA_BASE_URL: str = "http://ollama:11434"
-    OLLAMA_DEFAULT_MODEL: str = "llama3.2"
+    OLLAMA_BASE_URL: str = "http://127.0.0.1:11434"
+    OLLAMA_DEFAULT_MODEL: str = "qwen2.5-coder:3b"
+    llm_provider: Literal["ollama", "fake"] = Field(
+        default="ollama",
+        validation_alias=AliasChoices("LLM_PROVIDER", "llm_provider"),
+    )
+    llm_base_url: str = Field(
+        default="http://127.0.0.1:11434",
+        validation_alias=AliasChoices("LLM_BASE_URL", "llm_base_url"),
+    )
+    llm_model: str = Field(
+        default="qwen2.5-coder:3b",
+        validation_alias=AliasChoices("LLM_MODEL", "llm_model"),
+    )
+    llm_timeout_seconds: float = Field(
+        default=30.0,
+        validation_alias=AliasChoices("LLM_TIMEOUT_SECONDS", "llm_timeout_seconds"),
+    )
 
     # Redis Cache
     REDIS_URL: str = "redis://redis:6379/0"

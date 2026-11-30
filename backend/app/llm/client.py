@@ -1,56 +1,130 @@
+import json
+from typing import Any, Literal, Protocol
+
 import httpx
 
 from app.core.config import settings
 
+LLMStatus = Literal["up", "model-missing", "down"]
+
+
+class LLMError(Exception):
+    pass
+
+
+class LLMClient(Protocol):
+    def generate_json(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        schema: dict[str, Any],
+    ) -> dict[str, Any]: ...
+
+    def status(self) -> LLMStatus: ...
+
 
 class OllamaClient:
-    """
-    Жергілікті Ollama API-мен асинхронды жұмыс істеу клиенті.
-    """
-
-    def __init__(self, base_url: str = settings.OLLAMA_BASE_URL, default_model: str = settings.OLLAMA_DEFAULT_MODEL):
+    def __init__(
+        self,
+        base_url: str,
+        model: str,
+        timeout_seconds: float = 30.0,
+    ) -> None:
         self.base_url = base_url.rstrip("/")
-        self.default_model = default_model
+        self.model = model
+        self.timeout_seconds = timeout_seconds
 
-    async def generate_completion(self, prompt: str, model: str | None = None) -> str:
-        """
-        Мәтін немесе сұрақ генерациялау.
-        """
-        target_model = model or self.default_model
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            response = await client.post(
-                f"{self.base_url}/api/generate",
-                json={
-                    "model": target_model,
-                    "prompt": prompt,
-                    "stream": False
+    def generate_json(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        schema: dict[str, Any],
+    ) -> dict[str, Any]:
+        payload = {
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            "format": schema,
+            "stream": False,
+            "options": {"temperature": 0.2},
+        }
+        try:
+            with httpx.Client(timeout=self.timeout_seconds) as client:
+                response = client.post(f"{self.base_url}/api/chat", json=payload)
+                response.raise_for_status()
+                data = response.json()
+        except httpx.HTTPError as exc:
+            raise LLMError(f"Ollama сұраныс қатесі: {exc}") from exc
+        except ValueError as exc:
+            raise LLMError(f"Ollama жауабы JSON емес: {exc}") from exc
+
+        content = data.get("message", {}).get("content")
+        if not isinstance(content, str) or not content.strip():
+            raise LLMError("Ollama бос жауап қайтарды")
+
+        try:
+            parsed = json.loads(content)
+        except ValueError as exc:
+            raise LLMError(f"Модель жарамсыз JSON қайтарды: {exc}") from exc
+
+        if not isinstance(parsed, dict):
+            raise LLMError("Модель JSON объектісін қайтармады")
+        return parsed
+
+    def status(self) -> LLMStatus:
+        try:
+            with httpx.Client(timeout=min(self.timeout_seconds, 3.0)) as client:
+                response = client.get(f"{self.base_url}/api/tags")
+                response.raise_for_status()
+                data = response.json()
+        except (httpx.HTTPError, ValueError):
+            return "down"
+
+        models = data.get("models", [])
+        installed_names = {
+            str(item.get("name", ""))
+            for item in models
+            if isinstance(item, dict)
+        }
+        if self.model in installed_names or f"{self.model}:latest" in installed_names:
+            return "up"
+        return "model-missing"
+
+
+class FakeLLMClient:
+    def generate_json(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        schema: dict[str, Any],
+    ) -> dict[str, Any]:
+        return {
+            "topic": user_prompt[:80],
+            "questions": [
+                {
+                    "prompt": "FakeLLM тест сұрағы: HTTP протоколы не үшін қолданылады?",
+                    "options": [
+                        "Клиент пен сервер арасында дерек алмасу үшін",
+                        "Тек сурет салу үшін",
+                        "Файлдарды архивтеу үшін",
+                        "Принтерді қосу үшін",
+                    ],
+                    "correct_index": 0,
                 }
-            )
-            response.raise_for_status()
-            data = response.json()
-            return data.get("response", "")
+            ],
+        }
 
-    async def generate_test_questions(self, topic: str, count: int = 5) -> str:
-        """
-        Мұғалімдер үшін берілген тақырып бойынша тест сұрақтарын автоматты құрастыру.
-        """
-        prompt = (
-            f"Сен оқытушының көмекшісісің. Келесі тақырып бойынша {count} тест сұрағын "
-            f"қазақ тілінде құрастыр: '{topic}'. Әр сұрақтың 4 нұсқасы және дұрыс жауабы көрсетілсін."
-        )
-        return await self.generate_completion(prompt)
-
-    async def evaluate_answer(self, question: str, student_answer: str) -> str:
-        """
-        Студенттің жауабын тексеру және түсіндірме беру (AI-ментор).
-        """
-        prompt = (
-            f"Сұрақ: {question}\n"
-            f"Студент жауабы: {student_answer}\n"
-            f"Жауапты тексеріп, оның дұрыс немесе қате екенін және себебін қазақ тілінде түсіндіріп бер."
-        )
-        return await self.generate_completion(prompt)
+    def status(self) -> LLMStatus:
+        return "up"
 
 
-ollama_client = OllamaClient()
-
+def get_llm_client() -> LLMClient:
+    if settings.llm_provider == "fake":
+        return FakeLLMClient()
+    return OllamaClient(
+        base_url=settings.llm_base_url,
+        model=settings.llm_model,
+        timeout_seconds=settings.llm_timeout_seconds,
+    )
