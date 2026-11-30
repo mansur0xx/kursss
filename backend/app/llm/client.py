@@ -5,7 +5,7 @@ import httpx
 
 from app.core.config import settings
 
-LLMStatus = Literal["up", "model-missing", "down"]
+LLMStatus = Literal["up", "model-missing", "down", "fake"]
 
 
 class LLMError(Exception):
@@ -40,7 +40,7 @@ class OllamaClient:
         user_prompt: str,
         schema: dict[str, Any],
     ) -> dict[str, Any]:
-        payload = {
+        body = {
             "model": self.model,
             "messages": [
                 {"role": "system", "content": system_prompt},
@@ -51,18 +51,23 @@ class OllamaClient:
             "options": {"temperature": 0.2},
         }
         try:
-            with httpx.Client(timeout=self.timeout_seconds) as client:
-                response = client.post(f"{self.base_url}/api/chat", json=payload)
-                response.raise_for_status()
-                data = response.json()
-        except httpx.HTTPError as exc:
-            raise LLMError(f"Ollama сұраныс қатесі: {exc}") from exc
-        except ValueError as exc:
-            raise LLMError(f"Ollama жауабы JSON емес: {exc}") from exc
+            response = httpx.post(
+                f"{self.base_url}/api/chat",
+                json=body,
+                timeout=self.timeout_seconds,
+            )
+            response.raise_for_status()
+            data = response.json()
+        except httpx.TimeoutException as exc:
+            raise LLMError(
+                f"LLM жауап беру уақыты өтті ({self.timeout_seconds} с)"
+            ) from exc
+        except (httpx.HTTPError, ValueError) as exc:
+            raise LLMError(f"LLM қатесі: {exc!r}") from exc
 
         content = data.get("message", {}).get("content")
         if not isinstance(content, str) or not content.strip():
-            raise LLMError("Ollama бос жауап қайтарды")
+            raise LLMError("LLM бос жауап қайтарды")
 
         try:
             parsed = json.loads(content)
@@ -75,10 +80,12 @@ class OllamaClient:
 
     def status(self) -> LLMStatus:
         try:
-            with httpx.Client(timeout=min(self.timeout_seconds, 3.0)) as client:
-                response = client.get(f"{self.base_url}/api/tags")
-                response.raise_for_status()
-                data = response.json()
+            response = httpx.get(
+                f"{self.base_url}/api/tags",
+                timeout=min(self.timeout_seconds, 3.0),
+            )
+            response.raise_for_status()
+            data = response.json()
         except (httpx.HTTPError, ValueError):
             return "down"
 
@@ -104,7 +111,7 @@ class FakeLLMClient:
             "topic": user_prompt[:80],
             "questions": [
                 {
-                    "prompt": "FakeLLM тест сұрағы: HTTP протоколы не үшін қолданылады?",
+                    "text": "FakeLLM тест сұрағы: HTTP протоколы не үшін қолданылады?",
                     "options": [
                         "Клиент пен сервер арасында дерек алмасу үшін",
                         "Тек сурет салу үшін",
@@ -117,7 +124,7 @@ class FakeLLMClient:
         }
 
     def status(self) -> LLMStatus:
-        return "up"
+        return "fake"
 
 
 def get_llm_client() -> LLMClient:
