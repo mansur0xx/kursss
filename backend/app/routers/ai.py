@@ -26,9 +26,15 @@ def generate_questions(
     service = AIService(db)
     try:
         source, questions = service.generate_questions_for_quiz(quiz_id, payload, current_user)
+        warning = (
+            "LLM қолжетімсіз — шаблон-сұрақтар (fallback) қайтарылды"
+            if source == "fallback"
+            else None
+        )
         return GenerateQuestionsResponse(
             quiz_id=quiz_id,
             source=source,
+            warning=warning,
             questions=[QuestionRead.model_validate(q) for q in questions],
         )
     except AppError as exc:

@@ -32,6 +32,10 @@ class Settings(BaseSettings):
 
     # Keycloak OIDC
     KEYCLOAK_SERVER_URL: str = "http://localhost:8080"
+    KEYCLOAK_INTERNAL_URL: str = Field(
+        default="",
+        validation_alias=AliasChoices("KEYCLOAK_INTERNAL_URL", "keycloak_internal_url"),
+    )
     KEYCLOAK_REALM: str = "quizai"
     KEYCLOAK_CLIENT_ID: str = "quizai-web"
     KEYCLOAK_AUDIENCE: str = "quizai-api"
@@ -42,8 +46,15 @@ class Settings(BaseSettings):
         return f"{self.KEYCLOAK_SERVER_URL.rstrip('/')}/realms/{self.KEYCLOAK_REALM}"
 
     @property
+    def keycloak_internal_base_url(self) -> str:
+        return (self.KEYCLOAK_INTERNAL_URL or self.KEYCLOAK_SERVER_URL).rstrip("/")
+
+    @property
     def keycloak_jwks_url(self) -> str:
-        return f"{self.keycloak_issuer}/protocol/openid-connect/certs"
+        return (
+            f"{self.keycloak_internal_base_url}/realms/{self.KEYCLOAK_REALM}"
+            "/protocol/openid-connect/certs"
+        )
 
     @property
     def keycloak_auth_url(self) -> str:

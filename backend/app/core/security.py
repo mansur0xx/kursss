@@ -1,8 +1,9 @@
 from typing import Annotated, Any
 
-import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
+from app.core.keycloak import verify_keycloak_token
 
 security_bearer = HTTPBearer()
 
@@ -22,33 +23,22 @@ async def get_current_user(
     credentials: Annotated[HTTPAuthorizationCredentials, Depends(security_bearer)]
 ) -> AuthenticatedUser:
     """
-    Keycloak JWT токенін тексеру және пайдаланушы деректерін (рөлдерін) алу.
+    Keycloak JWT токенін RS256, iss (сыртқы URL), aud, exp бойынша тексеру.
+    JWKS ішкі адрестен (KEYCLOAK_INTERNAL_URL) жүктеледі.
     """
-    token = credentials.credentials
-    try:
-        # Продакшнда Keycloak JWKS public key арқылы верификацияланады.
-        # Бастапқы кезеңде токеннің payload бөлігі декодталады.
-        payload = jwt.decode(token, options={"verify_signature": False})
-
-        user_id: str = payload.get("sub", "")
-        email: str = payload.get("email", "")
-
-        # Keycloak realm_access рөлдерін алу
-        realm_access = payload.get("realm_access", {})
-        roles: list[str] = realm_access.get("roles", [])
-
-        if not user_id:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Токеннен пайдаланушы ID табылмады"
-            )
-
-        return AuthenticatedUser(sub=user_id, email=email, roles=roles, raw_token=payload)
-    except jwt.PyJWTError:
+    payload = verify_keycloak_token(credentials.credentials)
+    if payload is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Жарамсыз немесе мерзімі өткен токен"
+            detail="Жарамсыз немесе мерзімі өткен токен",
         )
+
+    user_id = str(payload.get("sub", ""))
+    email = str(payload.get("email", ""))
+    realm_access = payload.get("realm_access", {})
+    roles: list[str] = realm_access.get("roles", []) if isinstance(realm_access, dict) else []
+
+    return AuthenticatedUser(sub=user_id, email=email, roles=roles, raw_token=payload)
 
 
 def require_roles(allowed_roles: list[str]):

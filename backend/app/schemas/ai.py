@@ -11,4 +11,5 @@ class GenerateQuestionsRequest(BaseModel):
 class GenerateQuestionsResponse(BaseModel):
     quiz_id: int
     source: str
+    warning: str | None = None
     questions: list[QuestionRead]

@@ -3,6 +3,10 @@ import json
 import time
 from pathlib import Path
 
+import httpx
+import jwt
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 
 from app.core.config import settings
@@ -36,6 +40,8 @@ def test_realm_quizai_json_matches_lesson_10_requirements():
     web_client = next(c for c in data["clients"] if c["clientId"] == "quizai-web")
     assert web_client["publicClient"] is True
     assert web_client["attributes"]["pkce.code.challenge.method"] == "S256"
+    assert "http://localhost:8080/*" in web_client["redirectUris"]
+    assert "http://localhost:8080" in web_client["webOrigins"]
 
     aud_mapper = next(
         m for m in web_client["protocolMappers"] if m["protocolMapper"] == "oidc-audience-mapper"
@@ -86,3 +92,81 @@ def test_keycloak_oidc_token_syncs_user_and_checks_audience():
         headers={"Authorization": f"Bearer {wrong_aud_token}"},
     )
     assert res_bad.status_code == 401
+
+
+def test_internal_jwks_url_used_while_iss_remains_external(monkeypatch: pytest.MonkeyPatch):
+    # 1. Generate ephemeral RSA keypair (no real Keycloak needed)
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    public_jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(private_key.public_key()))
+    public_jwk["kid"] = "compose-test-kid"
+    public_jwk["use"] = "sig"
+    public_jwk["alg"] = "RS256"
+
+    # 2. Configure external URL vs internal Docker URL
+    monkeypatch.setattr(settings, "KEYCLOAK_SERVER_URL", "http://localhost:8080/auth")
+    monkeypatch.setattr(settings, "KEYCLOAK_INTERNAL_URL", "")
+    assert (
+        settings.keycloak_jwks_url
+        == f"http://localhost:8080/auth/realms/{settings.KEYCLOAK_REALM}/protocol/openid-connect/certs"
+    )
+
+    monkeypatch.setattr(settings, "KEYCLOAK_INTERNAL_URL", "http://keycloak:8080/auth")
+    expected_internal_jwks = (
+        f"http://keycloak:8080/auth/realms/{settings.KEYCLOAK_REALM}/protocol/openid-connect/certs"
+    )
+    assert settings.keycloak_jwks_url == expected_internal_jwks
+    assert settings.keycloak_issuer == f"http://localhost:8080/auth/realms/{settings.KEYCLOAK_REALM}"
+
+    # 3. Mock httpx.get to verify JWKS is fetched ONLY from internal URL
+    requested_urls: list[str] = []
+
+    def fake_get(url: str, **kwargs) -> httpx.Response:
+        requested_urls.append(url)
+        return httpx.Response(
+            200,
+            json={"keys": [public_jwk]},
+            request=httpx.Request("GET", url),
+        )
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+
+    now = int(time.time())
+    external_iss_token = jwt.encode(
+        {
+            "sub": "kc-compose-user-1",
+            "iss": settings.keycloak_issuer,
+            "aud": settings.KEYCLOAK_AUDIENCE,
+            "exp": now + 300,
+            "email": "compose@demo.kz",
+            "name": "Compose User",
+            "realm_access": {"roles": ["teacher"]},
+        },
+        private_key,
+        algorithm="RS256",
+        headers={"kid": "compose-test-kid"},
+    )
+
+    res_ok = client.get("/api/auth/me", headers={"Authorization": f"Bearer {external_iss_token}"})
+    assert res_ok.status_code == 200
+    assert res_ok.json()["email"] == "compose@demo.kz"
+    assert requested_urls == [expected_internal_jwks]
+
+    # 4. Token with INTERNAL iss must be rejected (401) — iss must remain external!
+    internal_iss_token = jwt.encode(
+        {
+            "sub": "kc-compose-user-2",
+            "iss": f"http://keycloak:8080/auth/realms/{settings.KEYCLOAK_REALM}",
+            "aud": settings.KEYCLOAK_AUDIENCE,
+            "exp": now + 300,
+            "email": "badiss@demo.kz",
+            "name": "Bad Iss",
+            "realm_access": {"roles": ["teacher"]},
+        },
+        private_key,
+        algorithm="RS256",
+        headers={"kid": "compose-test-kid"},
+    )
+    res_bad_iss = client.get(
+        "/api/auth/me", headers={"Authorization": f"Bearer {internal_iss_token}"}
+    )
+    assert res_bad_iss.status_code == 401

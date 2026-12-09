@@ -4,6 +4,7 @@ import time
 from typing import Any
 
 import httpx
+import jwt
 
 from app.core.config import settings
 
@@ -46,22 +47,38 @@ def _audience_matches(payload: dict[str, Any], expected_aud: str) -> bool:
     return False
 
 
+def _allowed_issuers() -> set[str]:
+    return {
+        settings.keycloak_issuer,
+        settings.keycloak_issuer.replace("localhost", "127.0.0.1"),
+        settings.keycloak_issuer.replace("127.0.0.1", "localhost"),
+    }
+
+
+def _fetch_jwk_by_kid(kid: str) -> dict[str, Any] | None:
+    resp = httpx.get(settings.keycloak_jwks_url, timeout=3.0)
+    resp.raise_for_status()
+    keys = resp.json().get("keys", [])
+    for key in keys:
+        if isinstance(key, dict) and key.get("kid") == kid:
+            return key
+    return None
+
+
 def verify_keycloak_token(token: str) -> dict[str, Any] | None:
     decoded = _decode_jwt_unverified(token)
     if decoded is None:
         return None
     header, payload = decoded
 
-    if header.get("alg") == "HS256":
+    # Тек RS256 рұқсат етіледі (HS256 және басқа алгоритмдерге тыйым салынған)
+    if header.get("alg") != "RS256":
         return None
 
+    # iss әрдайым сыртқы KEYCLOAK_SERVER_URL бойынша тексеріледі
     iss = payload.get("iss")
-    allowed_issuers = {
-        settings.keycloak_issuer,
-        settings.keycloak_issuer.replace("localhost", "127.0.0.1"),
-        settings.keycloak_issuer.replace("127.0.0.1", "localhost"),
-    }
-    if iss not in allowed_issuers:
+    allowed = _allowed_issuers()
+    if iss not in allowed:
         return None
 
     if not _audience_matches(payload, settings.KEYCLOAK_AUDIENCE):
@@ -75,16 +92,24 @@ def verify_keycloak_token(token: str) -> dict[str, Any] | None:
     if not isinstance(sub, str) or not sub:
         return None
 
+    # kid болса — JWKS-ті ішкі адрестен (KEYCLOAK_INTERNAL_URL) жүктеп, RS256 қолтаңбасын тексереміз
     kid = header.get("kid")
     if kid:
         try:
-            with httpx.Client(timeout=3.0) as client:
-                resp = client.get(settings.keycloak_jwks_url)
-                resp.raise_for_status()
-                keys = resp.json().get("keys", [])
-                if not any(k.get("kid") == kid for k in keys):
-                    return None
-        except httpx.HTTPError:
-            pass
+            jwk_dict = _fetch_jwk_by_kid(str(kid))
+            if jwk_dict is None:
+                return None
+            public_key = jwt.PyJWK.from_dict(jwk_dict).key
+            verified = jwt.decode(
+                token,
+                public_key,
+                algorithms=["RS256"],
+                audience=settings.KEYCLOAK_AUDIENCE,
+                issuer=list(allowed),
+                options={"require": ["exp", "sub", "iss", "aud"]},
+            )
+            return dict(verified)
+        except (httpx.HTTPError, jwt.PyJWTError, ValueError, KeyError):
+            return None
 
     return payload
