@@ -22,12 +22,14 @@ class QuestionRepository:
         prompt: str,
         options: list[str],
         correct_index: int,
+        source: str = "manual",
     ) -> Question:
         question = Question(
             quiz_id=quiz_id,
             prompt=prompt,
             options=options,
             correct_index=correct_index,
+            source=source,
         )
         self.db.add(question)
         self.db.commit()

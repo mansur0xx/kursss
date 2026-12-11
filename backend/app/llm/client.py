@@ -101,6 +101,8 @@ class OllamaClient:
 
 
 class FakeLLMClient:
+    model: str = "fake"
+
     def generate_json(
         self,
         system_prompt: str,

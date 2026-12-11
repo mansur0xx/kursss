@@ -26,6 +26,9 @@ cp .env.example .env
 
 # 3. Барлық сервистерді жинап іске қосу
 docker compose up --build -d
+
+# (Қосымша, 18-сабақ) Redis кэш + RabbitMQ + Worker-мен бірге көтеру:
+docker compose --profile full up --build -d
 ```
 
 Іске қосылғанын тексеру (`api: healthy`, `migrate: Exited (0)`):
@@ -51,6 +54,12 @@ docker compose ps -a
   * `docker compose exec db psql -U quizai quizai` — дерекқорға кіру
   * `docker compose down` — контейнерлерді тоқтату (**деректер сақталады**)
   * `docker compose down -v` — ⚠️ **volume-ды да өшіреді, барлық дерек жоғалады!** Пайдаланушыдан сұрамай орындамаңыз.
+
+### 5. 🤖 AI функциясы (13–14-сабақ)
+
+* **Жергілікті модельді жүктеу:** `ollama pull qwen2.5-coder:3b` (немесе `.env`-те `LLM_PROVIDER=fake` арқылы модельсіз тексеру).
+* **Эндпоинт:** `POST /api/ai/generate-questions` (`teacher` / `admin`) — мәтіннен (`50..6000` таңба, `count: 1..10`) тест сұрақтарын құрады және `source: "ai"` немесе LLM қолжетімсіз болса `source: "fallback"` + `warning` қайтарады.
+* **Қауіпсіздік және бақылау:** AI қайтарған сұрақтар дерекқорға автоматты сақталмайды — оқытушы алдымен тексеріп, қолмен сақтайды; пайдаланушы мәтіні логқа жазылмайды.
 
 ---
 
@@ -145,6 +154,39 @@ source .venv/bin/activate
 pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
 ```
+
+---
+
+## 🧪 Тестілеу (`pytest`)
+
+Backend тесттері бөлек `*_test` дерекқорында (`conftest.py` ішіндегі `clean_state` фикстурасы арқылы) оқшауланып орындалады және сыртқы Keycloak не Ollama серверлерін талап етпейді.
+
+```bash
+cd backend
+
+# Барлық тесттерді қысқаша іске қосу
+pytest -q
+
+# Шекаралық мәндер мен 401 қорғаныс торын толық көру
+pytest -v tests/test_boundaries.py
+
+# Атауы бойынша сүзу
+pytest -q -k boundaries
+
+# Алғашқы қатеде тоқтау
+pytest -x
+
+# Тек соңғы рет құлаған тесттерді қайта іске қосу
+pytest --lf
+```
+
+Негізгі тест файлдары:
+* `tests/conftest.py` — `*_test` дерекқоры және әр тест алдында кестелерді тазалайтын `clean_state` фикстурасы.
+* `tests/test_boundaries.py` — `@pytest.mark.parametrize` арқылы кіріс шекаралары (`422` + `loc` тексеруі) және барлық қорғалған маршруттардың `401` торы.
+* `tests/test_keycloak.py` — OIDC/JWKS тексеруі және параллель алғашқы кіру регрессиялық тесті (`test_concurrent_first_login_does_not_fail`).
+* `tests/test_api_modules.py` — толық API циклі және AI сұрақтарының `source` өрісін сақтау регрессиялық тесті (`test_ai_questions_keep_their_source`).
+* `tests/test_llm_client.py` — Ollama / fallback және `LLMError` тесттері.
+* `tests/test_ai.py` — `POST /api/ai/generate-questions` (`FakeLLMClient`, `BrokenLLM` → fallback, жарамсыз JSON → fallback, `403`, `422`, `fallback_questions` инварианты).
 
 ---
 

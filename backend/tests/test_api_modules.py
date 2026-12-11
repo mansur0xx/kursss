@@ -177,3 +177,87 @@ def test_sync_links_legacy_user_by_email_and_updates_changes():
     assert data["keycloak_id"] == "kc-new-uuid-999"
     assert data["full_name"] == "New Name"
     assert data["role"] == "teacher"
+
+
+def test_ai_questions_keep_their_source(monkeypatch):
+    """Regression test for Bug #2 (Lesson 15): question source is preserved on save and edit."""
+    from app.services import ai_service
+
+    headers = _kc_headers("kc-src-teacher", "source-teacher@demo.kz", "Source Teacher", "teacher")
+    quiz_res = client.post(
+        "/api/quizzes",
+        headers=headers,
+        json={"title": "Source Test Quiz", "topic": "FastAPI"},
+    )
+    assert quiz_res.status_code == 201
+    quiz_id = quiz_res.json()["id"]
+
+    # 1. Manual question defaults to source="manual"
+    manual_res = client.post(
+        f"/api/quizzes/{quiz_id}/questions",
+        headers=headers,
+        json={"prompt": "Қолмен сұрақ", "options": ["A", "B"], "correct_index": 0},
+    )
+    assert manual_res.status_code == 201
+    assert manual_res.json()["source"] == "manual"
+
+    # 2. Explicit source="ai" is preserved on POST
+    ai_manual_res = client.post(
+        f"/api/quizzes/{quiz_id}/questions",
+        headers=headers,
+        json={"prompt": "AI сұрақ", "options": ["A", "B"], "correct_index": 1, "source": "ai"},
+    )
+    assert ai_manual_res.status_code == 201
+    assert ai_manual_res.json()["source"] == "ai"
+
+    # 3. Fallback generation saves source="fallback"
+    monkeypatch.setattr(ai_service, "_try_ollama_questions", lambda topic, count: None)
+    fb_res = client.post(
+        f"/api/quizzes/{quiz_id}/generate-questions",
+        headers=headers,
+        json={"topic": "FastAPI", "count": 1},
+    )
+    assert fb_res.status_code == 201
+    assert fb_res.json()["source"] == "fallback"
+    fb_q = fb_res.json()["questions"][0]
+    assert fb_q["source"] == "fallback"
+
+    # 4. Ollama generation saves source="ollama"
+    monkeypatch.setattr(
+        ai_service,
+        "_try_ollama_questions",
+        lambda topic, count: [
+            {
+                "prompt": "FastAPI деген не?",
+                "options": ["Python фреймворк", "БД", "Браузер", "ОС"],
+                "correct_index": 0,
+            }
+        ],
+    )
+    ollama_res = client.post(
+        f"/api/quizzes/{quiz_id}/generate-questions",
+        headers=headers,
+        json={"topic": "FastAPI", "count": 1},
+    )
+    assert ollama_res.status_code == 201
+    assert ollama_res.json()["source"] == "ollama"
+    ollama_q = ollama_res.json()["questions"][0]
+    assert ollama_q["source"] == "ollama"
+
+    # 5. Editing an AI/fallback question ("Тексердім, сақтау") preserves its source
+    patch_res = client.patch(
+        f"/api/questions/{ollama_q['id']}",
+        headers=headers,
+        json={"prompt": "FastAPI деген не? (тексерілді)"},
+    )
+    assert patch_res.status_code == 200
+    assert patch_res.json()["source"] == "ollama"
+
+    # 6. Fetching quiz details returns preserved sources for all questions
+    detail = client.get(f"/api/quizzes/{quiz_id}", headers=headers)
+    assert detail.status_code == 200
+    sources_by_id = {q["id"]: q["source"] for q in detail.json()["questions"]}
+    assert sources_by_id[manual_res.json()["id"]] == "manual"
+    assert sources_by_id[ai_manual_res.json()["id"]] == "ai"
+    assert sources_by_id[fb_q["id"]] == "fallback"
+    assert sources_by_id[ollama_q["id"]] == "ollama"

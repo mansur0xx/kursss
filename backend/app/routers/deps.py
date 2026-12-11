@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from typing import NoReturn
 
 from fastapi import Depends, Header, HTTPException, status
@@ -7,8 +8,10 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.keycloak import extract_role, verify_keycloak_token
+from app.llm.client import get_llm_client
 from app.models.user import User
 from app.repositories.user_repository import UserRepository
+from app.services.ai_service import AIService
 from app.services.exceptions import (
     AppError,
     BadRequestError,
@@ -74,3 +77,19 @@ def get_current_user(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Аутентификация қажет",
     )
+
+
+def require_role(*roles: str) -> Callable[..., User]:
+    def dependency(current_user: User = Depends(get_current_user)) -> User:
+        if current_user.role not in roles:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Бұл әрекетке рұқсат жоқ",
+            )
+        return current_user
+
+    return dependency
+
+
+def get_ai_service() -> AIService:
+    return AIService(llm=get_llm_client())

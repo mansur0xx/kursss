@@ -1,6 +1,7 @@
 import base64
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import httpx
@@ -170,3 +171,62 @@ def test_internal_jwks_url_used_while_iss_remains_external(monkeypatch: pytest.M
         "/api/auth/me", headers={"Authorization": f"Bearer {internal_iss_token}"}
     )
     assert res_bad_iss.status_code == 401
+
+
+def test_concurrent_first_login_does_not_fail(monkeypatch: pytest.MonkeyPatch):
+    """Regression test for Bug #1 (Lesson 15): parallel GET /api/auth/me on first login."""
+    from app.repositories.user_repository import UserRepository
+
+    now = int(time.time())
+    token = _make_fake_kc_token(
+        {
+            "sub": "kc-race-user-001",
+            "iss": settings.keycloak_issuer,
+            "aud": settings.KEYCLOAK_AUDIENCE,
+            "exp": now + 300,
+            "email": "race@demo.kz",
+            "name": "Race User",
+            "realm_access": {"roles": ["teacher"]},
+        }
+    )
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # 1. Parallel requests (simulates React StrictMode double-mount)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f1 = pool.submit(client.get, "/api/auth/me", headers=headers)
+        f2 = pool.submit(client.get, "/api/auth/me", headers=headers)
+        r1, r2 = f1.result(), f2.result()
+
+    assert r1.status_code == 200
+    assert r2.status_code == 200
+    assert r1.json()["id"] == r2.json()["id"]
+    assert r1.json()["email"] == "race@demo.kz"
+
+    # 2. Deterministic IntegrityError race simulation: first lookup returns None
+    # even though user already exists, forcing INSERT -> IntegrityError -> rollback -> re-fetch.
+    orig_get_by_kc = UserRepository.get_by_keycloak_id
+    orig_get_by_email = UserRepository.get_by_email
+    kc_calls = 0
+    email_calls = 0
+
+    def flaky_get_by_kc(self, keycloak_id: str):
+        nonlocal kc_calls
+        kc_calls += 1
+        if kc_calls == 1:
+            return None
+        return orig_get_by_kc(self, keycloak_id)
+
+    def flaky_get_by_email(self, email: str):
+        nonlocal email_calls
+        email_calls += 1
+        if email_calls == 1:
+            return None
+        return orig_get_by_email(self, email)
+
+    monkeypatch.setattr(UserRepository, "get_by_keycloak_id", flaky_get_by_kc)
+    monkeypatch.setattr(UserRepository, "get_by_email", flaky_get_by_email)
+
+    r3 = client.get("/api/auth/me", headers=headers)
+    assert r3.status_code == 200
+    assert r3.json()["id"] == r1.json()["id"]
+    assert r3.json()["email"] == "race@demo.kz"

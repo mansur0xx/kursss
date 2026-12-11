@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -5,6 +7,7 @@ class QuestionCreate(BaseModel):
     prompt: str = Field(..., min_length=1)
     options: list[str] = Field(..., min_length=2, max_length=6)
     correct_index: int = Field(..., ge=0)
+    source: Literal["manual", "ai", "ollama", "fallback", "cache"] = "manual"
 
 
 class QuestionUpdate(BaseModel):
@@ -21,6 +24,7 @@ class QuestionRead(BaseModel):
     prompt: str
     options: list[str]
     correct_index: int
+    source: str = "manual"
 
 
 class QuestionStudentRead(BaseModel):
@@ -30,3 +34,4 @@ class QuestionStudentRead(BaseModel):
     quiz_id: int
     prompt: str
     options: list[str]
+    source: str = "manual"

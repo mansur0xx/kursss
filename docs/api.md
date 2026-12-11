@@ -47,3 +47,12 @@
 | `POST /api/quizzes/{id}/publish` | teacher, admin | `200`. Тест без вопросов: `400` |
 | `POST /api/quizzes/{id}/attempts` | student | `201`, результат. Если число ответов не совпадает с числом вопросов: `400` |
 | `GET /api/attempts/me` | student | `200`, «мои попытки» |
+
+## Модуль 7: AI генерация вопросов и фоновые задачи
+
+| Endpoint | Кто | Ответ |
+| :--- | :--- | :--- |
+| `POST /api/ai/generate-questions` | teacher, admin | `200` (`source: "ai"` или `"fallback"`, `model`, `questions`, `warning`). В БД не сохраняет — преподаватель проверяет и сохраняет вручную. Текст `< 50` или `> 6000` символов, либо `count` вне `1..10`: `422`. Для student: `403` |
+| `POST /api/quizzes/{id}/generate-questions` | teacher, admin | `201`, генерирует вопросы по теме (с Redis-кэшем и fallback) и сохраняет их в черновик теста с указанием `source` |
+| `POST /api/ai/jobs` | teacher, admin | `202` (`{id, status: "queued"}`), ставит генерацию в очередь RabbitMQ для фонового worker |
+| `GET /api/ai/jobs/{id}` | владелец задачи | `200` (статус `queued`/`running`/`done`/`failed` и результат). Чужому пользователю: `404` |

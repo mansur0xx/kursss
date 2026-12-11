@@ -1,6 +1,7 @@
 from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.user import User
@@ -75,12 +76,19 @@ class UserRepository:
                 user.full_name = full_name
                 user.role = role
                 return self.save(user)
-            return self.create(
-                keycloak_id=sub,
-                email=email,
-                full_name=full_name,
-                role=role,
-            )
+            try:
+                return self.create(
+                    keycloak_id=sub,
+                    email=email,
+                    full_name=full_name,
+                    role=role,
+                )
+            except IntegrityError:
+                self.db.rollback()
+                existing = self.get_by_keycloak_id(sub) or self.get_by_email(email)
+                if existing is None:
+                    raise
+                return existing
 
         changed = False
         if user.email != email:

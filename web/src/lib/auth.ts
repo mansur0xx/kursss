@@ -74,6 +74,13 @@ export async function getToken(): Promise<string | null> {
   if (!keycloakInstance || !keycloakInstance.authenticated) {
     return null;
   }
-  await keycloakInstance.updateToken(30);
+  try {
+    await keycloakInstance.updateToken(30);
+  } catch {
+    await keycloakInstance.login({
+      redirectUri: window.location.origin,
+    });
+    return null;
+  }
   return keycloakInstance.token ?? null;
 }

@@ -35,6 +35,7 @@ class QuestionService:
             prompt=payload.prompt,
             options=payload.options,
             correct_index=payload.correct_index,
+            source=payload.source,
         )
 
     def update_question(

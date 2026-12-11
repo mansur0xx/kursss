@@ -36,6 +36,7 @@ export interface QuestionRead {
   prompt: string;
   options: string[];
   correct_index?: number;
+  source?: string;
 }
 
 export interface QuizDetailRead extends QuizRead {

@@ -84,11 +84,11 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("LLM_TIMEOUT_SECONDS", "llm_timeout_seconds"),
     )
 
-    # Redis Cache
-    REDIS_URL: str = "redis://redis:6379/0"
+    # Redis Cache (empty = disabled, no 500 if Redis is off)
+    REDIS_URL: str = ""
 
-    # RabbitMQ Broker
-    RABBITMQ_URL: str = "amqp://guest:guest@rabbitmq:5672/"
+    # RabbitMQ Broker (used when running with --profile full)
+    RABBITMQ_URL: str = ""
 
     # JWT Auth (local dev default; override in .env for production)
     JWT_SECRET_KEY: str = "change-me-local-only"
