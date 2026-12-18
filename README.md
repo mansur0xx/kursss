@@ -61,6 +61,24 @@ docker compose ps -a
 * **Эндпоинт:** `POST /api/ai/generate-questions` (`teacher` / `admin`) — мәтіннен (`50..6000` таңба, `count: 1..10`) тест сұрақтарын құрады және `source: "ai"` немесе LLM қолжетімсіз болса `source: "fallback"` + `warning` қайтарады.
 * **Қауіпсіздік және бақылау:** AI қайтарған сұрақтар дерекқорға автоматты сақталмайды — оқытушы алдымен тексеріп, қолмен сақтайды; пайдаланушы мәтіні логқа жазылмайды.
 
+### 6. 🌍 Интернетке шығару — Cloudflare Quick Tunnel (20-сабақ)
+
+Жобаны роутерде порт ашпай HTTPS арқылы интернетке шығару үшін `tunnel` профилін қолданыңыз (толық нұсқаулық: [`docs/deploy.md`](docs/deploy.md)):
+
+```bash
+# 1. Туннельді көтеру
+docker compose --profile tunnel up -d cloudflared
+
+# 2. Туннель адресін .env ішіндегі PUBLIC_URL өрісіне жазу
+python3 scripts/tunnel_url.py
+
+# 3. Сервистерді жаңа PUBLIC_URL-мен қайта көтеру
+docker compose --profile tunnel up -d --build
+
+# 4. Keycloak (quizai-web) ішіне Valid redirect URIs (<PUBLIC_URL>/*) және Web origins (<PUBLIC_URL>) қосып, smoke-тексеру жүргізу:
+python3 scripts/smoke.py https://<your-tunnel>.trycloudflare.com
+```
+
 ---
 
 ## 🛠️ Технологиялық Стек
@@ -187,6 +205,7 @@ pytest --lf
 * `tests/test_api_modules.py` — толық API циклі және AI сұрақтарының `source` өрісін сақтау регрессиялық тесті (`test_ai_questions_keep_their_source`).
 * `tests/test_llm_client.py` — Ollama / fallback және `LLMError` тесттері.
 * `tests/test_ai.py` — `POST /api/ai/generate-questions` (`FakeLLMClient`, `BrokenLLM` → fallback, жарамсыз JSON → fallback, `403`, `422`, `fallback_questions` инварианты).
+* `scripts/tests/` — `scripts/tunnel_url.py` және `scripts/smoke.py` утилиталарының тесттері (`pytest -v scripts/tests`).
 
 ---
 
